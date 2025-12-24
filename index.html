@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>숙제 몬스터 물리치기</title>
+    <!-- Tailwind CSS: 디자인을 쉽게 하기 위한 도구입니다 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 한글 폰트 (Jua체): 게임에 어울리는 귀여운 글씨체입니다 -->
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    
+    <style>
+        /* 전체 폰트 설정 */
+        body {
+            font-family: 'Jua', sans-serif;
+            user-select: none; /* 더블 클릭 시 텍스트 선택 방지 */
+            overflow: hidden; /* 스크롤 방지 (모바일 최적화) */
+        }
+
+        /* 몬스터가 맞았을 때 흔들리는 애니메이션 */
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-1px, -2px) rotate(-1deg); }
+            20% { transform: translate(-3px, 0px) rotate(1deg); }
+            30% { transform: translate(3px, 2px) rotate(0deg); }
+            40% { transform: translate(1px, -1px) rotate(1deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            60% { transform: translate(-3px, 1px) rotate(0deg); }
+            70% { transform: translate(3px, 1px) rotate(-1deg); }
+            80% { transform: translate(-1px, -1px) rotate(1deg); }
+            90% { transform: translate(1px, 2px) rotate(0deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+
+        .shake-animation {
+            animation: shake 0.5s;
+            animation-iteration-count: 1;
+        }
+
+        /* 클릭했을 때 뜨는 데미지 숫자 애니메이션 */
+        .damage-text {
+            position: absolute;
+            color: #ff4d4d;
+            font-weight: bold;
+            font-size: 1.5rem;
+            pointer-events: none; /* 마우스 이벤트 무시 */
+            animation: floatUp 1s ease-out forwards;
+            z-index: 50; /* 캐릭터 위에 뜨도록 */
+        }
+
+        @keyframes floatUp {
+            0% { opacity: 1; transform: translateY(0) scale(1); }
+            100% { opacity: 0; transform: translateY(-50px) scale(1.5); }
+        }
+
+        /* 공격할 때 내 캐릭터가 몬스터 쪽으로 돌진하는 애니메이션 */
+        @keyframes attackDash {
+            0% { transform: translateX(0); }
+            50% { transform: translateX(20px) rotate(10deg); }
+            100% { transform: translateX(0); }
+        }
+        
+        .attack-animation {
+            animation: attackDash 0.1s ease-in-out;
+        }
+
+        /* 배경 패턴 (공책 느낌) */
+        .bg-notebook {
+            background-color: #f0f4c3;
+            background-image: linear-gradient(#e1e8bba6 .1em, transparent .1em);
+            background-size: 100% 1.5em;
+        }
+    </style>
+</head>
+<body class="bg-notebook h-screen flex flex-col items-center justify-between text-gray-800">
+
+    <!-- 상단 정보창: 레벨과 보유 지식(돈)을 보여줍니다 -->
+    <header class="w-full bg-yellow-400 p-4 shadow-md flex justify-between items-center z-10">
+        <div class="flex flex-col">
+            <span class="text-sm text-yellow-900">현재 과목</span>
+            <span id="level-display" class="text-2xl font-bold text-white drop-shadow-md">Lv.1 받아쓰기</span>
+        </div>
+        <div class="flex flex-col items-end">
+            <span class="text-sm text-yellow-900">모은 지식</span>
+            <div class="flex items-center">
+                <span class="text-2xl mr-1">💡</span>
+                <span id="score-display" class="text-3xl font-bold text-blue-600">0</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- 메인 게임 영역 -->
+    <main class="flex-grow flex flex-col items-center justify-center w-full relative overflow-hidden px-4">
+        
+        <!-- 몬스터 체력바 -->
+        <div class="w-full max-w-sm h-6 bg-gray-300 rounded-full mb-8 border-2 border-gray-500 overflow-hidden relative shadow-lg">
+            <div id="hp-bar" class="h-full bg-red-500 transition-all duration-200" style="width: 100%;"></div>
+            <p id="hp-text" class="absolute inset-0 flex items-center justify-center text-xs text-white font-bold shadow-black drop-shadow-md">10 / 10</p>
+        </div>
+
+        <!-- [변경됨] 전투 구역: 내 캐릭터(왼쪽) vs 몬스터(오른쪽) -->
+        <div class="flex items-center justify-around w-full max-w-md">
+            
+            <!-- 내 캐릭터 (성장 시스템 적용) -->
+            <div id="player-container" class="flex flex-col items-center transition-transform duration-100">
+                <div id="player-emoji" class="text-7xl mb-2 filter drop-shadow-lg">👶</div>
+                <span id="player-name" class="bg-blue-100 text-blue-800 text-xs font-bold px-3 py-1 rounded-full shadow-sm border border-blue-200">유치원생</span>
+            </div>
+
+            <!-- VS 표시 -->
+            <div class="text-3xl font-black text-red-300 italic mx-2 opacity-50">VS</div>
+
+            <!-- 몬스터 캐릭터 (클릭 대상) -->
+            <!-- relative를 주어서 땀(sweat) 아이콘이 몬스터 위에 겹쳐지게 함 -->
+            <div id="monster-container" class="cursor-pointer transition-transform active:scale-95 p-4 select-none relative">
+                <!-- 몬스터가 힘들 때 나오는 땀방울 (초기엔 숨김) -->
+                <div id="monster-sweat" class="hidden absolute -top-2 -right-2 text-4xl animate-bounce">💦</div>
+                <!-- 몬스터 이모지 -->
+                <div id="monster-emoji" class="text-8xl filter drop-shadow-xl transition-opacity duration-300">📝</div>
+            </div>
+        </div>
+
+        <!-- 현재 공격력 정보 -->
+        <div class="mt-8 text-center bg-white/80 p-3 rounded-lg shadow-sm w-full max-w-xs border border-gray-200">
+            <div class="flex justify-around">
+                <p class="text-sm text-gray-600 flex flex-col">
+                    <span class="text-xs">클릭 파워</span>
+                    <span id="click-damage-display" class="font-bold text-red-500 text-lg">1</span>
+                </p>
+                <div class="w-px bg-gray-300"></div>
+                <p class="text-sm text-gray-600 flex flex-col">
+                    <span class="text-xs">자동 공부</span>
+                    <span id="auto-damage-display" class="font-bold text-blue-500 text-lg">0</span>
+                </p>
+            </div>
+        </div>
+    </main>
+
+    <!-- 하단 업그레이드 패널 -->
+    <footer class="w-full h-2/5 bg-white rounded-t-3xl shadow-[0_-5px_20px_rgba(0,0,0,0.1)] flex flex-col overflow-hidden z-20">
+        <div class="p-4 border-b border-gray-200 text-center bg-blue-50 flex justify-between items-center">
+            <h2 class="text-xl font-bold text-blue-800">🏫 문방구</h2>
+            <span class="text-xs text-blue-400">아이템을 사면 더 빨리 풉니다</span>
+        </div>
+        
+        <!-- 아이템 리스트 (스크롤 가능) -->
+        <div id="upgrade-list" class="flex-grow overflow-y-auto p-4 space-y-3 pb-8">
+            <!-- 자바스크립트에서 이곳에 아이템을 채워 넣습니다 -->
+        </div>
+    </footer>
+
+    <!-- 자바스크립트: 게임의 두뇌 역할 -->
+    <script>
+        // --- 1. 게임 데이터 (변수 설정) ---
+        let gameState = {
+            score: 0,           // 현재 보유한 지식(돈)
+            level: 1,           // 현재 레벨
+            monsterHp: 10,      // 몬스터 현재 체력
+            maxHp: 10,          // 몬스터 최대 체력
+            clickDamage: 1,     // 클릭당 데미지
+            autoDamage: 0,      // 1초마다 자동으로 들어가는 데미지
+            upgrades: {}        // 구매한 아이템 개수 저장
+        };
+
+        // 몬스터 종류 (레벨별 이름과 이모지)
+        const monsters = [
+            { name: "받아쓰기", emoji: "📝" },
+            { name: "구구단", emoji: "✖️" },
+            { name: "일기쓰기", emoji: "📓" },
+            { name: "분수 계산", emoji: "➗" },
+            { name: "영어 단어", emoji: "🅰️" },
+            { name: "실험 보고서", emoji: "🔬" },
+            { name: "역사 연표", emoji: "📜" },
+            { name: "코딩 숙제", emoji: "💻" },
+            { name: "기말고사", emoji: "😈" } 
+        ];
+
+        // [신규 기능] 플레이어 성장 단계
+        // 레벨이 오르면 내 캐릭터가 변합니다.
+        const playerStages = [
+            { level: 1, name: "유치원생", emoji: "👶" },
+            { level: 3, name: "1학년", emoji: "🎒" },
+            { level: 5, name: "3학년", emoji: "🧢" },
+            { level: 7, name: "6학년", emoji: "🎧" },
+            { level: 10, name: "졸업생", emoji: "🎓" },
+            { level: 15, name: "척척박사", emoji: "👨‍🔬" }
+        ];
+
+        // 판매하는 아이템 목록
+        const shopItems = [
+            { id: 'pencil', name: '몽당 연필', type: 'click', baseCost: 15, increase: 1, icon: '✏️', desc: '클릭 공격력 +1' },
+            { id: 'eraser', name: '지우개', type: 'click', baseCost: 100, increase: 5, icon: '🧼', desc: '클릭 공격력 +5' },
+            { id: 'ruler', name: '30cm 자', type: 'auto', baseCost: 500, increase: 5, icon: '📏', desc: '1초마다 데미지 5' },
+            { id: 'friend', name: '짝꿍의 도움', type: 'auto', baseCost: 1500, increase: 15, icon: '👦', desc: '1초마다 데미지 15' },
+            { id: 'calculator', name: '계산기', type: 'click', baseCost: 3000, increase: 25, icon: '📟', desc: '클릭 공격력 +25' },
+            { id: 'tutor', name: '과외 선생님', type: 'auto', baseCost: 10000, increase: 50, icon: '👩‍🏫', desc: '1초마다 데미지 50' }
+        ];
+
+        // --- 2. 초기화 및 저장/불러오기 기능 ---
+
+        function initGame() {
+            loadGame(); 
+            updateUI(); 
+            renderShop(); 
+            
+            setInterval(autoAttackLoop, 1000);
+            setInterval(saveGame, 30000);
+        }
+
+        function saveGame() {
+            localStorage.setItem('homeworkMonsterSave', JSON.stringify(gameState));
+        }
+
+        function loadGame() {
+            const savedData = localStorage.getItem('homeworkMonsterSave');
+            if (savedData) {
+                const parsed = JSON.parse(savedData);
+                gameState = { ...gameState, ...parsed };
+            }
+            recalcStats();
+        }
+
+        function recalcStats() {
+            let cDmg = 1;
+            let aDmg = 0;
+
+            shopItems.forEach(item => {
+                const count = gameState.upgrades[item.id] || 0;
+                if (item.type === 'click') {
+                    cDmg += count * item.increase;
+                } else {
+                    aDmg += count * item.increase;
+                }
+            });
+
+            gameState.clickDamage = cDmg;
+            gameState.autoDamage = aDmg;
+        }
+
+        // --- 3. 게임 핵심 로직 (전투) ---
+
+        const monsterContainer = document.getElementById('monster-container');
+
+        // [변경됨] 클릭 시 내 캐릭터 공격 애니메이션 추가
+        function triggerPlayerAttackAnim() {
+            const playerEmoji = document.getElementById('player-emoji');
+            // 애니메이션 재실행을 위한 트릭
+            playerEmoji.classList.remove('attack-animation');
+            void playerEmoji.offsetWidth; 
+            playerEmoji.classList.add('attack-animation');
+        }
+
+        monsterContainer.addEventListener('mousedown', (e) => { 
+            handleAttack(gameState.clickDamage, e.clientX, e.clientY);
+        });
+        
+        monsterContainer.addEventListener('touchstart', (e) => {
+            e.preventDefault(); 
+            const touch = e.touches[0];
+            handleAttack(gameState.clickDamage, touch.clientX, touch.clientY);
+        }, { passive: false });
+
+        function handleAttack(damage, x, y) {
+            triggerPlayerAttackAnim(); // [추가] 내 캐릭터가 움직임
+
+            gameState.monsterHp -= damage;
+            
+            if (gameState.monsterHp < 0) gameState.monsterHp = 0;
+
+            showDamageText(damage, x, y);
+            playShakeAnimation();
+
+            if (gameState.monsterHp <= 0) {
+                monsterDefeated();
+            }
+
+            updateUI();
+        }
+
+        function autoAttackLoop() {
+            if (gameState.autoDamage > 0 && gameState.monsterHp > 0) {
+                gameState.monsterHp -= gameState.autoDamage;
+                
+                const rect = monsterContainer.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                
+                // 자동 공격은 조금 더 작게 표시
+                showDamageText(gameState.autoDamage, centerX + (Math.random()*40-20), centerY);
+                playShakeAnimation();
+
+                if (gameState.monsterHp <= 0) {
+                    gameState.monsterHp = 0;
+                    monsterDefeated();
+                }
+                updateUI();
+            }
+        }
+
+        function monsterDefeated() {
+            const reward = gameState.level * 10;
+            gameState.score += reward;
+
+            gameState.level++;
+
+            gameState.maxHp = Math.floor(10 * Math.pow(1.5, gameState.level - 1));
+            gameState.monsterHp = gameState.maxHp;
+
+            saveGame();
+        }
+
+        // --- 4. 시각 효과 (UI 및 애니메이션) ---
+
+        function updateUI() {
+            document.getElementById('score-display').innerText = gameState.score.toLocaleString();
+            document.getElementById('click-damage-display').innerText = gameState.clickDamage.toLocaleString();
+            document.getElementById('auto-damage-display').innerText = gameState.autoDamage.toLocaleString();
+            
+            // 몬스터 정보 업데이트
+            const monsterIndex = (gameState.level - 1) % monsters.length;
+            const currentMonster = monsters[monsterIndex];
+            document.getElementById('level-display').innerText = `Lv.${gameState.level} ${currentMonster.name}`;
+            document.getElementById('monster-emoji').innerText = currentMonster.emoji;
+
+            // [신규 기능] 내 캐릭터(플레이어) 정보 업데이트
+            let currentPlayer = playerStages[0]; // 기본은 유치원생
+            // 내 레벨에 맞는 단계 찾기
+            for (let i = 0; i < playerStages.length; i++) {
+                if (gameState.level >= playerStages[i].level) {
+                    currentPlayer = playerStages[i];
+                }
+            }
+            document.getElementById('player-emoji').innerText = currentPlayer.emoji;
+            document.getElementById('player-name').innerText = currentPlayer.name;
+
+
+            // 체력바 업데이트
+            const hpPercent = (gameState.monsterHp / gameState.maxHp) * 100;
+            document.getElementById('hp-bar').style.width = `${hpPercent}%`;
+            document.getElementById('hp-text').innerText = `${Math.floor(gameState.monsterHp)} / ${gameState.maxHp}`;
+
+            // [신규 기능] 몬스터 체력이 30% 이하일 때 시각 효과 (땀 흘리기)
+            const sweatEl = document.getElementById('monster-sweat');
+            const monsterEmojiEl = document.getElementById('monster-emoji');
+            
+            if (hpPercent <= 30 && gameState.monsterHp > 0) {
+                sweatEl.classList.remove('hidden'); // 땀 보이기
+                monsterEmojiEl.style.opacity = "0.7"; // 몬스터 흐릿하게
+            } else {
+                sweatEl.classList.add('hidden'); // 땀 숨기기
+                monsterEmojiEl.style.opacity = "1";
+            }
+
+            updateShopButtons();
+        }
+
+        function showDamageText(damage, x, y) {
+            const el = document.createElement('div');
+            el.innerText = `-${Math.floor(damage)}`;
+            el.className = 'damage-text';
+            el.style.left = `${x}px`;
+            el.style.top = `${y}px`;
+            
+            const rotation = (Math.random() * 20) - 10;
+            el.style.transform = `rotate(${rotation}deg)`;
+
+            document.body.appendChild(el);
+
+            setTimeout(() => {
+                el.remove();
+            }, 1000);
+        }
+
+        function playShakeAnimation() {
+            const emoji = document.getElementById('monster-emoji');
+            emoji.classList.remove('shake-animation');
+            void emoji.offsetWidth; 
+            emoji.classList.add('shake-animation');
+        }
+
+        // --- 5. 상점 시스템 ---
+
+        function renderShop() {
+            const list = document.getElementById('upgrade-list');
+            list.innerHTML = ''; 
+
+            shopItems.forEach(item => {
+                const li = document.createElement('div');
+                li.className = "flex items-center justify-between bg-white p-3 rounded-xl border-2 border-gray-100 shadow-sm";
+                
+                const count = gameState.upgrades[item.id] || 0;
+                const cost = Math.floor(item.baseCost * Math.pow(1.15, count));
+
+                li.innerHTML = `
+                    <div class="flex items-center gap-3">
+                        <div class="text-3xl bg-gray-100 p-2 rounded-lg">${item.icon}</div>
+                        <div>
+                            <h3 class="font-bold text-gray-800">${item.name} <span class="text-xs text-blue-500 font-normal">Lv.${count}</span></h3>
+                            <p class="text-xs text-gray-500">${item.desc}</p>
+                        </div>
+                    </div>
+                    <button id="btn-${item.id}" onclick="buyItem('${item.id}')" 
+                        class="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg font-bold text-sm transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed min-w-[80px]">
+                        ${cost.toLocaleString()} 💡
+                    </button>
+                `;
+                list.appendChild(li);
+            });
+            updateShopButtons();
+        }
+
+        window.buyItem = function(itemId) {
+            const item = shopItems.find(i => i.id === itemId);
+            const count = gameState.upgrades[itemId] || 0;
+            const cost = Math.floor(item.baseCost * Math.pow(1.15, count));
+
+            if (gameState.score >= cost) {
+                gameState.score -= cost;
+                gameState.upgrades[itemId] = count + 1;
+                
+                recalcStats();
+                renderShop(); 
+                updateUI();
+                saveGame(); 
+            }
+        };
+
+        function updateShopButtons() {
+            shopItems.forEach(item => {
+                const count = gameState.upgrades[item.id] || 0;
+                const cost = Math.floor(item.baseCost * Math.pow(1.15, count));
+                const btn = document.getElementById(`btn-${item.id}`);
+                
+                if (btn) {
+                    if (gameState.score >= cost) {
+                        btn.disabled = false;
+                        btn.classList.remove('bg-gray-300');
+                        btn.classList.add('bg-blue-500');
+                    } else {
+                        btn.disabled = true;
+                        btn.classList.add('bg-gray-300');
+                        btn.classList.remove('bg-blue-500');
+                    }
+                    btn.innerText = `${cost.toLocaleString()} 💡`;
+                }
+            });
+        }
+
+        initGame();
+
+    </script>
+</body>
+</html>
